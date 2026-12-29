@@ -1,108 +1,305 @@
-# HealthCare Mobile — REST API (`0140_API_HealthCareMobile` / `0140_HealthCareMobile_PWS`)
+# HealthCare Mobile — REST API (PWS)
 
-Backend REST API untuk aplikasi klinik **HealthCare Mobile** yang diselaraskan penuh dengan **SRS `HealthCareMobile-SRS-0140`** dan ketentuan **Final Project Pengembangan Web Service (PWS) 2026**.
+Backend REST API untuk aplikasi **HealthCare Mobile** (`HealthCareMobile-SRS-0140`), disusun untuk memenuhi Final Project mata kuliah **Pengembangan Web Service (PWS) 2026**.
 
-- **Nama / NIM**: Randi Rozikin (`20240140140`)
-- **Stack**: **Node.js (`>=22`)**, **Express.js**, **PostgreSQL (Supabase)**, **Sequelize ORM**, **JWT** (Access + Refresh Token), **bcrypt**, **RBAC**, **Multer** (+ Supabase Storage opsional), **Swagger / OpenAPI 3.0**, Helmet, Rate Limit.
-- **Konvensi Respons**: JSON seragam `{ success, message, data }`.
-- **Swagger UI**: **`/api-docs`** (spesifikasi JSON di **`/api-docs.json`**).
+- **Nama / NIM:** Randi Rozikin (`20240140140`) — Kelas C
+- **Program Studi:** Teknologi Informasi, Fakultas Teknik, Universitas Muhammadiyah Yogyakarta (UMY)
+- **Repository GitHub:** https://github.com/Randirozikin140/0140_HealthCareMobile_PWS
+- **Production API (Vercel):** https://0140-health-care-mobile-pws.vercel.app
+- **Health Check:** https://0140-health-care-mobile-pws.vercel.app/api/health
+- **Swagger UI (OpenAPI 3.0):** https://0140-health-care-mobile-pws.vercel.app/api-docs
+- **OpenAPI JSON Spec:** https://0140-health-care-mobile-pws.vercel.app/api-docs.json
 
 ---
 
-## 1. Arsitektur Modular (`Routes → Middleware → Controller → Model → PostgreSQL`)
+## 1. Tech Stack & Arsitektur
+
+| Komponen | Teknologi |
+| :--- | :--- |
+| Runtime & Framework | Node.js, Express.js |
+| Database & ORM | PostgreSQL (Supabase), Sequelize ORM |
+| Autentikasi & Keamanan | JWT (Access Token + Refresh Token), bcrypt, RBAC Middleware |
+| File Upload & Dokumen | Multer / Supabase Storage, PDF Generator (`src/utils/pdf.js`) |
+| Dokumentasi API | Swagger UI / OpenAPI 3.0 (`/api-docs`, `/api-docs.json`) |
+| Deployment | Vercel (`vercel.json`, preset Express) |
+
+### Struktur Folder
 
 ```text
-api/index.js                    Entrypoint Vercel Serverless Function
-database/
-  schema.postgres.sql           Skema PostgreSQL Supabase (11 tabel, partial unique index, triggers)
-  schema.sql                    Skema legacy MySQL/MariaDB (riwayat versi awal)
-src/
-  config/database.js            Koneksi pool Sequelize + PostgreSQL SSL
-  models/                       11 Model Sequelize + asosiasi (index.js)
-  middleware/                   auth.js (JWT), rbac.js, validate.js, error.js (Sequelize/PG)
-  controllers/                  Logika aplikasi per domain (Auth, User, Catalog, Appointment, Medical, Admin)
-  routes/                       Definisi endpoint REST API
-  docs/openapi.js               Spesifikasi OpenAPI 3.0 (32 path, Bearer Auth)
-  utils/                        tokens.js, pdf.js, storage.js (Multer + Supabase Storage)
-  seed.js                       Seeding idempoten berbasis Sequelize + bcrypt
-  server.js                     Express app, Swagger UI, healthcheck
+├── src/
+│   ├── config/                  # Konfigurasi koneksi PostgreSQL & Sequelize
+│   ├── models/                  # Definisi model & asosiasi Sequelize ORM
+│   ├── controllers/             # Logika bisnis per modul
+│   ├── middleware/              # Autentikasi JWT, RBAC, validasi input, & error handler
+│   ├── routes/                  # Routing modular (auth, catalog, user, medical, README.md)
+│   ├── utils/                   # Helper JWT (tokens.js), storage (storage.js), & PDF (pdf.js)
+│   ├── seed.js                  # Script seeding data awal & akun demo
+│   └── server.js                # Entrypoint aplikasi Express.js & Swagger UI
+├── storage/medical-records/     # Direktori penyimpanan lokal file rekam medis
+├── .env.example                 # Template environment variables
+├── .gitignore                   # Pengecualian file sensitif & node_modules
+├── vercel.json                  # Konfigurasi deployment Vercel
+├── package-lock.json
+├── package.json
+└── README.md
 ```
 
 ---
 
-## 2. Daftar Fitur CRUDS Lengkap (7 Fitur Utama)
+## 2. Fitur Utama & Hak Akses (RBAC)
 
-| Fitur | Create | Read | Update | Delete (Soft) | Search | Akses |
-|---|---|---|---|---|---|---|
-| **Poliklinik** | `POST /api/admin/polyclinics` | `GET /api/catalog/polyclinics`, `GET /api/admin/polyclinics/:id` | `PUT/PATCH /api/admin/polyclinics/:id` | `DELETE /api/admin/polyclinics/:id` | `?q=` | Publik login / Admin |
-| **Spesialisasi** | `POST /api/admin/specializations` | `GET /api/catalog/specializations`, `GET /api/admin/specializations/:id` | `PUT/PATCH /api/admin/specializations/:id` | `DELETE /api/admin/specializations/:id` | `?q=` | Publik login / Admin |
-| **Dokter** | `POST /api/admin/doctors` | `GET /api/catalog/doctors`, `GET /api/catalog/doctors/:id` | `PUT/PATCH /api/admin/doctors/:id` | `DELETE /api/admin/doctors/:id` | `?q=&idPolyclinic=&idSpecialization=` | Publik login / Admin |
-| **Jadwal Dokter** | `POST /api/admin/schedules` | `GET /api/admin/schedules`, `GET /api/catalog/doctors/:id/availability` | `PUT/PATCH /api/admin/schedules/:id` | `DELETE /api/admin/schedules/:id` | `?idDoctor=&hari=&q=` | Publik login / Admin |
-| **Janji Temu** | `POST /api/appointments` (transaksional) | `GET /api/appointments`, `GET /api/appointments/:id` | `PUT/PATCH /api/appointments/:id`, `PATCH /:id/status` | `DELETE /api/appointments/:id`, `PATCH /:id/cancel` | `?q=&status=&date=` | Pasien/Dokter/Admin |
-| **Rekam Medis** | `POST /api/medical-records` | `GET /api/medical-records`, `GET /api/medical-records/:id`, `GET /:id/resep` (PDF) | `PUT/PATCH /api/medical-records/:id` | `DELETE /api/medical-records/:id` (arsip) | `?q=` | Pasien & Dokter (**Admin `403`**) |
-| **Pasien** | `POST /api/admin/patients` | `GET /api/admin/patients`, `GET /api/admin/patients/:id` | `PUT/PATCH /api/admin/patients/:id` | `DELETE /api/admin/patients/:id` | `?q=` | Admin |
+Backend menerapkan pemisahan hak akses berbasis role (`Pasien`, `Dokter`, `Admin`) dengan arsitektur berlapis (**Routes → Middleware → Controller → Model/Sequelize → PostgreSQL**):
 
----
+1. **Autentikasi & Manajemen Sesi (`auth`, `user`):** Registrasi pasien, login menggunakan bcrypt password hashing, penerbitan JWT Access Token & Refresh Token, pencabutan sesi saat logout, proteksi route via Bearer Token, serta pengelolaan profil pengguna.
+2. **Dokter, Spesialisasi & Poliklinik (`catalog`):** Pengelolaan (CRUDS) dan pencarian daftar poliklinik, spesialisasi, profil dokter, serta jadwal praktik dokter.
+3. **Jadwal Konsultasi & Janji Temu:** Pembuatan, pembacaan, pencarian, pembaruan status (`Menunggu` → `Dikonfirmasi` → `Selesai` / `Dibatalkan`), dan pembatalan booking dengan validasi ketersediaan slot.
+4. **Rekam Medis, Resep & File Storage (`medical`):** Pencatatan diagnosis, tindakan, resep, dan catatan dokter; unggah & akses lampiran rekam medis melalui Multer/Supabase Storage; serta unduh dokumen PDF.
+5. **Administrasi Data Master:** Pengelolaan data dokter, spesialisasi, poliklinik, data administratif pasien, dan pemantauan janji temu oleh role Admin (tanpa mengubah isi klinis diagnosis/resep).
 
-## 3. Setup Supabase PostgreSQL & Menjalankan Lokal
+> Daftar lengkap path endpoint, parameter query, request body, dan skema response JSON tersedia langsung di Swagger UI: https://0140-health-care-mobile-pws.vercel.app/api-docs (atau `src/routes/README.md`).
 
-1. Buat project gratis di [Supabase](https://supabase.com).
-2. Buka **SQL Editor** di Supabase → salin seluruh isi [database/schema.postgres.sql](database/schema.postgres.sql) → klik **Run**.
-3. Ambil **Connection String** (Transaction/Session Pooler) di **Connect / Settings → Database**.
-4. Salin `.env.example` menjadi `.env`, isi `DATABASE_URL` (atau `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`), `DB_SSL=true`, `DB_SSL_REJECT_UNAUTHORIZED=false`, serta kedua `JWT_*_SECRET`.
-5. Jalankan:
-   ```bash
-   npm install
-   npm run seed
-   npm run dev
-   ```
-6. Buka:
-   - Healthcheck: `http://localhost:3000/api/health`
-   - **Swagger UI**: `http://localhost:3000/api-docs`
+### Akun Demo
 
-### Akun Demo (hasil `npm run seed`)
 | Role | Email | Password |
-|---|---|---|
+| :--- | :--- | :--- |
 | Pasien | `pasien@healthcare.local` | `Pasien12345` |
 | Dokter | `budi.santoso@healthcare.local` | `Dokter12345` |
 | Admin | `admin@healthcare.local` | `Admin12345` |
 
-### Konfigurasi Vercel Environment Variables
-- `DATABASE_URL` *(connection string Supabase Pooler)*
-- `DB_SSL=true`
-- `DB_SSL_REJECT_UNAUTHORIZED=false`
-- `JWT_ACCESS_SECRET` & `JWT_REFRESH_SECRET` *(acak min. 32 karakter & berbeda)*
-- `ACCESS_TOKEN_TTL=15m`, `REFRESH_TOKEN_DAYS=30`, `CORS_ORIGIN=*`
-- *(Opsional untuk file upload persisten)*: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET=medical-records`
+### Cara Menguji Endpoint Terproteksi di Swagger UI
+
+1. Buka https://0140-health-care-mobile-pws.vercel.app/api-docs
+2. Jalankan `POST /api/auth/login` menggunakan salah satu akun demo di atas.
+3. Salin nilai `data.accessToken` dari response JSON.
+4. Klik tombol **Authorize** di kanan atas, tempel token **tanpa menulis kata `Bearer`**, lalu klik **Authorize**.
+5. Uji endpoint sesuai hak akses role akun yang digunakan.
 
 ---
 
-## 4. Progress Mingguan (Weekly Progress)
+## 3. Cara Menjalankan di Lokal
 
-Berikut adalah linimasa pengembangan backend **HealthCare Mobile API** (Pertemuan 9 – 16) berdasarkan riwayat `git commit` (**27 commit bertahap**):
+1. **Install dependencies:**
+   ```bash
+   npm install
+   ```
+2. **Siapkan environment variables:**
+   Salin `.env.example` menjadi `.env`, lalu sesuaikan nilai koneksi PostgreSQL/Supabase, secret JWT, dan CORS (file `.env` tidak boleh di-commit ke GitHub):
+   - `NODE_ENV`, `PORT`
+   - `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_SSL`, `DB_SSL_REJECT_UNAUTHORIZED`
+   - `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `ACCESS_TOKEN_TTL`, `REFRESH_TOKEN_DAYS`
+   - `CORS_ORIGIN`
+3. **Jalankan seeding data awal (PostgreSQL/Supabase):**
+   ```bash
+   npm run seed
+   ```
+4. **Jalankan server lokal:**
+   ```bash
+   npm start
+   ```
+   Akses status server di `http://localhost:3000/api/health` dan Swagger UI di `http://localhost:3000/api-docs`.
 
-### 📅 Pertemuan 9 — Inisialisasi & Skema Database Relasional
-- **Setup Awal Backend & Skema SQL** ( `e204ddc` , `5a1594c` ): Setup proyek Node.js/Express, `.gitignore`, `.env.example`, skema awal InnoDB 11 tabel, koneksi pool, dan script seeding awal.
+---
 
-### 📅 Pertemuan 10 — Autentikasi JWT & RBAC
-- **Keamanan Endpoint & Validasi** ( `1df8032` ): Middleware `authenticate` (JWT Access Token), `allowRoles` (RBAC Pasien, Dokter, Admin), `express-validator`, rotasi Refresh Token SHA-256, dan error handler global.
+## 4. Progress Pengembangan (GitHub: 27+ Commit Bertahap)
 
-### 📅 Pertemuan 11 — Katalog, Profil & Janji Temu Transaksional
-- **API Katalog & Booking** ( `33e43fe` , `a8dc22d` ): Endpoint `/api/users/me`, pencarian dokter/poliklinik, slot ketersediaan, dan booking janji temu transaksional anti double-booking.
+| Tahap | Ringkasan Progres | Status |
+| :--- | :--- | :--- |
+| Tahap 1 — Fondasi Backend | Inisialisasi proyek Express.js, `.gitignore`, `.env.example`, struktur modular (`routes`, `middleware`, `controllers`, `utils`), serta perancangan skema relasional | Selesai |
+| Tahap 2 — Fitur Inti & Keamanan | Implementasi autentikasi JWT (access & refresh token), hashing bcrypt, RBAC (`Pasien`, `Dokter`, `Admin`), validasi input, error handler, modul katalog, appointment, rekam medis, dan admin | Selesai |
+| Tahap 3 — Migrasi PWS (PostgreSQL & Sequelize) | Migrasi database ke PostgreSQL cloud (Supabase) dengan Sequelize ORM, penyesuaian `seed.js`, integrasi storage file rekam medis (`src/utils/storage.js`), dan pembuatan PDF (`src/utils/pdf.js`) | Selesai |
+| Tahap 4 — Swagger, Deployment & Dokumentasi | Dokumentasi OpenAPI 3.0 (`/api-docs`, versi `2.0.0`), deployment produksi ke Vercel (`0140-health-care-mobile-pws.vercel.app`), verifikasi `/api/health`, serta finalisasi `README.md` dan diagram sistem | Selesai |
 
-### 📅 Pertemuan 12 — Rekam Medis, Berkas & Admin Awal
-- **Rekam Medis & Master Data** ( `bd8ca3f` , `ee21097` ): CRUD rekam medis dengan RBAC ketat (Admin `403`), upload/download berkas `multer`, generator PDF resep digital, dan endpoint ringkasan Admin.
+---
 
-### 📅 Pertemuan 13 — Deployment Vercel & Penyesuaian Cloud DB
-- **Serverless Vercel & Dokumentasi Awal** ( `ca4103c` , `817e57d` , `835daf5` ): Entrypoint `api/index.js`, `vercel.json`, dokumentasi awal, serta penyesuaian kompatibilitas foreign key & auto-increment cloud DB.
+## 5. Diagram Sistem (PlantUML)
 
-### 📅 Pertemuan 14 — Migrasi Penuh ke PostgreSQL (Supabase) & Sequelize ORM
-- **Dependency & Skema PostgreSQL** ( `b47ef08` , `c4695f4` , `3b107c4` ): Migrasi paket ke `sequelize`, `pg`, `pg-hstore`, `bcrypt`, dan `swagger-ui-express`; pembuatan `database/schema.postgres.sql` dengan partial unique index anti double-booking dan triggers `updated_at`; koneksi pool Sequelize SSL (`src/config/database.js`).
-- **Pemodelan 11 Entitas & Asosiasi Sequelize** ( `f46a38d` , `f9f6210` , `6098cd1` ): Implementasi model `Role`, `User`, `Patient`, `Polyclinic`, `Specialization`, `Doctor`, `DoctorSchedule`, `Appointment`, `MedicalRecord`, `MedicalRecordFile`, `RefreshToken`, serta relasi 1-to-1 dan 1-to-Many di `src/models/index.js`.
+Diagram berikut diturunkan langsung dari rancangan pada dokumen `HealthCareMobile-SRS-0140` (10 tabel inti, 3 aktor, dan 13 use case) dengan penyesuaian tipe data ke PostgreSQL.
 
-### 📅 Pertemuan 15 — Refactor Keamanan, Storage Cloud & CRUDS Lengkap (7 Fitur)
-- **Storage, Error Handling, Auth & Catalog** ( `924e8a3` , `915400e` , `d0a9caa` , `830dba0` , `aaf4829` ): Adapter upload Supabase Storage + Multer `memoryStorage`, penanganan error PostgreSQL/Sequelize (`23505`, `23503`, `23514`), migrasi autentikasi ke Sequelize + **bcrypt**, dan endpoint detail dokter.
-- **CRUDS Lengkap Janji Temu, Rekam Medis & Master Data** ( `92e1b23` , `554275f` , `fea9cb1` ): Penambahan reschedule & delete janji temu (`PUT/PATCH/DELETE`), soft-archive & pencarian rekam medis + hapus lampiran, serta **CRUDS lengkap** Admin untuk Poliklinik, Spesialisasi, Dokter, Jadwal Dokter, dan Pasien.
+### Entity Relationship Diagram (ERD)
 
-### 📅 Pertemuan 16 — Swagger OpenAPI 3.0, Seed Sequelize & Dokumentasi Final
-- **Swagger UI (`/api-docs`) & Seeding ORM** ( `3bdc0c8` , `879860e` ): Spesifikasi OpenAPI 3.0 lengkap (`32` path, skema request/response, Bearer Auth) dengan Swagger UI CDN-backed yang stabil di Vercel (`/api-docs` & `/api-docs.json`), healthcheck koneksi PostgreSQL, dan migrasi `src/seed.js` ke Sequelize + `bcrypt`.
+```plantuml
+@startuml
+title Entity Relationship Diagram - HealthCare Mobile (PWS)
+hide circle
+skinparam linetype ortho
+
+entity "roles" as roles {
+  * id_role : INTEGER <<PK>>
+  --
+  * nama_role : VARCHAR(30) <<UNIQUE>>
+}
+
+entity "users" as users {
+  * id_user : BIGINT <<PK>>
+  --
+  * id_role : INTEGER <<FK>>
+  * nama : VARCHAR(100)
+  * email : VARCHAR(150) <<UNIQUE>>
+  * password_hash : VARCHAR(255)
+  nomor_telepon : VARCHAR(20)
+  * status_akun : VARCHAR(20)
+  * created_at : TIMESTAMPTZ
+  * updated_at : TIMESTAMPTZ
+}
+
+entity "patients" as patients {
+  * id_patient : BIGINT <<PK>>
+  --
+  * id_user : BIGINT <<FK, UNIQUE>>
+  tanggal_lahir : DATE
+  alamat : TEXT
+}
+
+entity "polyclinics" as polyclinics {
+  * id_polyclinic : INTEGER <<PK>>
+  --
+  * nama : VARCHAR(100)
+  deskripsi : TEXT
+  * status_aktif : BOOLEAN
+}
+
+entity "specializations" as specializations {
+  * id_specialization : INTEGER <<PK>>
+  --
+  * nama : VARCHAR(100) <<UNIQUE>>
+  deskripsi : TEXT
+}
+
+entity "doctors" as doctors {
+  * id_doctor : BIGINT <<PK>>
+  --
+  * id_user : BIGINT <<FK, UNIQUE>>
+  * id_polyclinic : INTEGER <<FK>>
+  * id_specialization : INTEGER <<FK>>
+  * nomor_lisensi : VARCHAR(50) <<UNIQUE>>
+  * status_aktif : BOOLEAN
+}
+
+entity "doctor_schedules" as doctor_schedules {
+  * id_schedule : BIGINT <<PK>>
+  --
+  * id_doctor : BIGINT <<FK>>
+  * hari : SMALLINT
+  * jam_mulai : TIME
+  * jam_selesai : TIME
+  * durasi_slot_menit : SMALLINT
+  * status_aktif : BOOLEAN
+}
+
+entity "appointments" as appointments {
+  * id_appointment : BIGINT <<PK>>
+  --
+  * id_patient : BIGINT <<FK>>
+  * id_doctor : BIGINT <<FK>>
+  * tanggal : DATE
+  * jam_mulai : TIME
+  * jam_selesai : TIME
+  keluhan : TEXT
+  * status : VARCHAR(20)
+  * created_at : TIMESTAMPTZ
+  * updated_at : TIMESTAMPTZ
+}
+
+entity "medical_records" as medical_records {
+  * id_record : BIGINT <<PK>>
+  --
+  * id_appointment : BIGINT <<FK, UNIQUE>>
+  * tanggal_pemeriksaan : TIMESTAMPTZ
+  * diagnosis : TEXT
+  tindakan : TEXT
+  resep : TEXT
+  catatan : TEXT
+  * created_at : TIMESTAMPTZ
+  * updated_at : TIMESTAMPTZ
+}
+
+entity "medical_record_files" as medical_record_files {
+  * id_file : BIGINT <<PK>>
+  --
+  * id_record : BIGINT <<FK>>
+  * nama_file : VARCHAR(255)
+  * storage_path : VARCHAR(500)
+  * mime_type : VARCHAR(100)
+  * ukuran_bytes : BIGINT
+  * uploaded_at : TIMESTAMPTZ
+}
+
+roles ||--o{ users : "memiliki"
+users ||--o| patients : "profil pasien"
+users ||--o| doctors : "profil dokter"
+polyclinics ||--o{ doctors : "menaungi"
+specializations ||--o{ doctors : "bidang"
+doctors ||--o{ doctor_schedules : "memiliki jadwal"
+patients ||--o{ appointments : "membuat"
+doctors ||--o{ appointments : "menangani"
+appointments ||--o| medical_records : "menghasilkan"
+medical_records ||--o{ medical_record_files : "memiliki file"
+@enduml
+```
+
+### Use Case Diagram
+
+```plantuml
+@startuml
+title Use Case Diagram - HealthCare Mobile (PWS)
+left to right direction
+skinparam packageStyle rectangle
+
+actor "Pasien" as Pasien
+actor "Dokter" as Dokter
+actor "Admin" as Admin
+
+rectangle "HealthCare Mobile" {
+  usecase "Lihat Dokter & Poliklinik" as UC_LihatDokter
+  usecase "Lihat Jadwal" as UC_LihatJadwal
+  usecase "Buat / Kelola Janji Temu" as UC_KelolaJanji
+  usecase "Kelola Profil" as UC_KelolaProfil
+  usecase "Lihat / Unduh Rekam Medis" as UC_LihatRekam
+  usecase "Buat / Perbarui Rekam Medis" as UC_TulisRekam
+  usecase "Lihat Janji Temu" as UC_LihatJanji
+  usecase "Registrasi / Login" as UC_Auth
+  usecase "Kelola Data Dokter" as UC_DataDokter
+  usecase "Kelola Spesialisasi" as UC_Spesialisasi
+  usecase "Kelola Poliklinik" as UC_Poliklinik
+  usecase "Kelola Data Pasien" as UC_DataPasien
+  usecase "Pantau Janji Temu" as UC_PantauJanji
+}
+
+Pasien --> UC_LihatDokter
+Pasien --> UC_LihatJadwal
+Pasien --> UC_KelolaJanji
+Pasien --> UC_KelolaProfil
+Pasien --> UC_LihatRekam
+Pasien --> UC_Auth
+
+Dokter --> UC_TulisRekam
+Dokter --> UC_LihatJanji
+Dokter --> UC_Auth
+
+Admin --> UC_Auth
+Admin --> UC_DataDokter
+Admin --> UC_Spesialisasi
+Admin --> UC_Poliklinik
+Admin --> UC_DataPasien
+Admin --> UC_PantauJanji
+@enduml
+```
+
+---
+
+## 6. Dokumen Pendukung Pengumpulan
+
+- **Entity Relationship Diagram (ERD):** Dilampirkan pada tautan Google Docs pengumpulan Final Project PWS.
+- **Use Case Diagram:** Dilampirkan pada tautan Google Docs pengumpulan Final Project PWS.
+- **Status Endpoint Kesehatan API (`GET /api/health`):**
+  ```json
+  {
+    "success": true,
+    "message": "HealthCare Mobile API & PostgreSQL aktif.",
+    "data": {
+      "status": "ok",
+      "database": "connected",
+      "orm": "sequelize"
+    }
+  }
+  ```
